@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	internaljson "github.com/modelcontextprotocol/go-sdk/internal/json"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 )
@@ -65,6 +66,13 @@ type headerSchemaProperty struct {
 // (*jsonschema.Schema, map[string]any, or json.RawMessage) into a common
 // representation by marshaling to JSON and unmarshaling only the fields we need.
 func unmarshalSchemaProperties(schema any) map[string]headerSchemaProperty {
+	// Both callers only act on x-mcp-header annotations. A *jsonschema.Schema
+	// without any is answered without marshaling it: that round trip
+	// dominated AddTool, which a stateless server runs for every tool on
+	// every request.
+	if js, ok := schema.(*jsonschema.Schema); ok && js != nil && !hasHeaderAnnotation(js.Properties) {
+		return nil
+	}
 	var s headerSchemaProperty
 	if err := remarshal(schema, &s); err != nil {
 		return nil
@@ -526,4 +534,22 @@ func requiresBase64Encoding(s string) bool {
 
 func encodeBase64(s string) string {
 	return base64Prefix + base64.StdEncoding.EncodeToString([]byte(s)) + base64Suffix
+}
+
+// hasHeaderAnnotation reports whether a property reachable through properties
+// keys alone, the only ones headerSchemaProperty decodes, declares
+// x-mcp-header.
+func hasHeaderAnnotation(props map[string]*jsonschema.Schema) bool {
+	for _, p := range props {
+		if p == nil {
+			continue
+		}
+		if _, ok := p.Extra["x-mcp-header"]; ok {
+			return true
+		}
+		if hasHeaderAnnotation(p.Properties) {
+			return true
+		}
+	}
+	return false
 }
